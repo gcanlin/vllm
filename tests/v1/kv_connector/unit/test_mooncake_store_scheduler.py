@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+from array import array
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -416,7 +417,7 @@ def test_update_state_excludes_nontransfer_groups():
 
     scheduler.update_state_after_alloc(request, blocks, num_external_tokens=32)
 
-    assert scheduler._unfinished_requests["req-1"][1] == ([1, 2],)
+    assert scheduler._unfinished_requests["req-1"][1] == (array("i", [1, 2]),)
 
 
 def _setup_decode_request(
@@ -709,7 +710,7 @@ def _make_resumed_scheduler_output(*, num_scheduled_tokens: int) -> SimpleNamesp
                 num_computed_tokens=0,
                 prompt_token_ids=list(range(32)),
                 prefill_token_ids=list(range(48)),
-                block_ids=([0, 1, 2],),
+                block_ids=(array("i", [0, 1, 2]),),
             )
         ],
         scheduled_cached_reqs=SimpleNamespace(
@@ -827,16 +828,20 @@ def test_resumed_request_replaces_blocks():
         num_saved_tokens=0,
     )
 
-    scheduler.build_connector_meta(
-        _make_resumed_scheduler_output(num_scheduled_tokens=48)
-    )
+    output = _make_resumed_scheduler_output(num_scheduled_tokens=48)
+    scheduler.build_connector_meta(output)
 
     tracker = scheduler._request_trackers["req-0"]
     # Replaced with the full table from block_ids, not appended to [7,8,9].
-    assert tracker.allocated_block_ids == ([0, 1, 2],)
+    assert tracker.allocated_block_ids == (array("i", [0, 1, 2]),)
     assert tracker.token_len == 48
     blocks_held = sum(len(g) for g in tracker.allocated_block_ids)
     assert tracker.token_len // scheduler._block_size <= blocks_held
+
+    # Appending a later delta must leave the scheduler's snapshot intact.
+    tracker.update((array("i", [3]),))
+    assert tracker.allocated_block_ids == (array("i", [0, 1, 2, 3]),)
+    assert output.scheduled_new_reqs[0].block_ids == (array("i", [0, 1, 2]),)
 
 
 # Focused tests for ReqMeta.from_request_tracker — the centralized guard that

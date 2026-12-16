@@ -6,7 +6,7 @@
 """Data classes for MooncakeStoreConnector."""
 
 import array
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, MutableSequence, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple, cast
 
@@ -221,7 +221,7 @@ class RequestTracker:
 
     req_id: str
     token_len: int
-    allocated_block_ids: tuple[list[int], ...]
+    allocated_block_ids: tuple[MutableSequence[int], ...]
     num_saved_tokens: int = 0
     token_ids: list[int] | None = None
     has_pending_offload: bool = False
@@ -267,7 +267,7 @@ class ReqMeta:
 
     req_id: str
     token_len_chunk: int
-    block_ids: tuple[list[int], ...]
+    block_ids: tuple[Sequence[int], ...]
     block_hashes: list[BlockHash]
 
     can_save: bool | None = None

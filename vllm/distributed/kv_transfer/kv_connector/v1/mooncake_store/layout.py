@@ -146,7 +146,7 @@ class StoreLayout:
     def prepare_values(
         self,
         chunks: Sequence[tuple[int, int]],
-        block_ids: list[int],
+        block_ids: Sequence[int],
         shard_ids: Sequence[StoreShardId],
     ) -> tuple[list[list[int]], list[list[int]], list[int]]:
         """Build Store multi-buffer descriptors for logical chunks."""
@@ -300,7 +300,7 @@ class RankLocalStoreLayout(StoreLayout):
     def prepare_values(
         self,
         chunks: Sequence[tuple[int, int]],
-        block_ids: list[int],
+        block_ids: Sequence[int],
         shard_ids: Sequence[StoreShardId],
     ) -> tuple[list[list[int]], list[list[int]], list[int]]:
         if not chunks:
@@ -435,7 +435,7 @@ class TPShardedStoreLayout(StoreLayout):
     def prepare_values(
         self,
         chunks: Sequence[tuple[int, int]],
-        block_ids: list[int],
+        block_ids: Sequence[int],
         shard_ids: Sequence[StoreShardId],
     ) -> tuple[list[list[int]], list[list[int]], list[int]]:
         if not chunks:

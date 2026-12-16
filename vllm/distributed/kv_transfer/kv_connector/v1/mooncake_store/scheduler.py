@@ -5,7 +5,7 @@
 # (vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/).
 """Scheduler-side logic for MooncakeStoreConnector."""
 
-from collections.abc import Sequence
+from collections.abc import MutableSequence, Sequence
 
 from vllm.config import VllmConfig
 from vllm.distributed.kv_transfer.kv_connector.utils import get_max_offload_tokens
@@ -188,7 +188,9 @@ class MooncakeStoreScheduler:
         self.load_specs: dict[str, LoadSpec] = {}  # to be loaded
         # Save progress starts when a request is scheduled for compute.
         self._request_trackers: dict[str, RequestTracker] = {}
-        self._unfinished_requests: dict[str, tuple[Request, tuple[list[int], ...]]] = {}
+        self._unfinished_requests: dict[
+            str, tuple[Request, tuple[MutableSequence[int], ...]]
+        ] = {}
         self._unfinished_request_ids: set[str] = set()
         # Requests whose store load failed. The lookup may keep reporting the
         # hit while the GET keeps failing, so they skip the store from then on
@@ -288,12 +290,11 @@ class MooncakeStoreScheduler:
         # The lookup is consumed; a reschedule (e.g. after a failed load) must
         # not reuse its hit.
         self.client.discard(request.request_id)
-        local_block_ids: tuple[list[int], ...] = ()
-        if num_external_tokens > 0:
-            local_block_ids = tuple(
-                list(group)
-                for group in blocks.get_block_ids(group_ids=self._store_group_ids)
-            )
+        local_block_ids = (
+            blocks.get_block_ids(group_ids=self._store_group_ids)
+            if num_external_tokens > 0
+            else ()
+        )
 
         self._unfinished_requests[request.request_id] = (request, local_block_ids)
         self._unfinished_request_ids.add(request.request_id)
@@ -363,7 +364,7 @@ class MooncakeStoreScheduler:
             )
 
             unfolded_block_ids = tuple(
-                list(request.block_ids[group_id]) for group_id in self._store_group_ids
+                request.block_ids[group_id][:] for group_id in self._store_group_ids
             )
 
             prefill_tokens = request.prefill_token_ids
@@ -534,7 +535,7 @@ class MooncakeStoreScheduler:
                 f"Missing current block table for store request {req_meta.req_id}"
             )
             req_meta.block_ids = tuple(
-                list(block_ids[group_id]) for group_id in self._store_group_ids
+                block_ids[group_id] for group_id in self._store_group_ids
             )
 
     def _reference_save_blocks(self, requests: list[ReqMeta]) -> None:
@@ -635,7 +636,7 @@ class MooncakeStoreScheduler:
             return
         assert request.request_id not in self._finished_lookahead_metas
         req_meta.block_ids = tuple(
-            list(block_ids[group_id]) for group_id in self._store_group_ids
+            block_ids[group_id][:] for group_id in self._store_group_ids
         )
         self._reference_save_blocks([req_meta])
         if req_meta.store_job_id in self._pinned_saves:
@@ -679,7 +680,7 @@ class MooncakeStoreScheduler:
             req_id=request.request_id,
             token_len_chunk=0,
             block_ids=tuple(
-                list(block_ids[group_id]) for group_id in self._store_group_ids
+                block_ids[group_id][:] for group_id in self._store_group_ids
             ),
             block_hashes=list(request.block_hashes),
             can_save=True,

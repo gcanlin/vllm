@@ -637,7 +637,7 @@ class NixlBaseConnectorScheduler:
                 awaiting_kvs=awaiting_kvs,
             )
 
-        if self.use_host_buffer:
+        if self.use_host_buffer and self._reqs_need_save:
             self._build_save_meta(meta, scheduler_output)
 
         meta.reqs_to_send = self._reqs_need_send
