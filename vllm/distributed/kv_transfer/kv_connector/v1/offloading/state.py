@@ -607,7 +607,7 @@ class RequestOffloadState:
         )
 
     def update_block_id_groups(
-        self, new_block_id_groups: tuple[list[int], ...] | None
+        self, new_block_id_groups: tuple[Sequence[int], ...] | None
     ) -> None:
         if new_block_id_groups is None:
             return

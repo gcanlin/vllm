@@ -1042,9 +1042,9 @@ class HF3FSKVConnector(KVConnectorBase_V1):
         if isinstance(request.block_ids, tuple) or (
             request.block_ids and not isinstance(request.block_ids[0], int)
         ):
-            unfolded_block_ids = list(request.block_ids[0])
+            unfolded_block_ids = request.block_ids[0][:]
         else:
-            unfolded_block_ids = list(request.block_ids)
+            unfolded_block_ids = request.block_ids[:]
 
         state.token_ids = request.prompt_token_ids[:num_tokens_to_compute].copy()
         state.allocated_block_ids = unfolded_block_ids
@@ -1080,7 +1080,7 @@ class HF3FSKVConnector(KVConnectorBase_V1):
         return block_hashes
 
     def _gather_or_scatter_kv_caches(
-        self, block_ids: list[int], block_buffers, operation: str
+        self, block_ids: Sequence[int], block_buffers, operation: str
     ):
         for buffer_tensor, block_id in zip(block_buffers, block_ids):
             start_idx = block_id * self._local_block_size

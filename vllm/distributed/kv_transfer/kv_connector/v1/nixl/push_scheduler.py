@@ -25,6 +25,7 @@ been registered but not fulfilled within a configurable timeout.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from vllm.distributed.kv_transfer.kv_connector.utils import BlockIds
@@ -224,7 +225,7 @@ class NixlPushConnectorScheduler(NixlBaseConnectorScheduler):
     def request_finished(
         self,
         request: Request,
-        block_ids: BlockIds,
+        block_ids: Sequence[Sequence[int]],
     ) -> tuple[bool, dict[str, Any] | None]:
         """Push-mode request_finished: stores blocks for workers."""
         from vllm.v1.request import RequestStatus
@@ -288,6 +289,7 @@ class NixlPushConnectorScheduler(NixlBaseConnectorScheduler):
             self._reqs_need_save.pop(request.request_id, None)
             return False, None
 
+        block_ids = tuple(list(group) for group in block_ids)
         delay_free_blocks = any(len(group) > 0 for group in block_ids)
         remote_num_tokens = 0
         if delay_free_blocks:

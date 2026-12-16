@@ -8,6 +8,7 @@ send trimming, and group-count invariant checking in _build_transfer_params.
 
 import asyncio
 import ctypes
+from array import array
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -445,7 +446,7 @@ def test_request_finished_with_hma_groups():
     # 2 groups: FA with 10 blocks, SW with 20 blocks (will be clipped)
     fa_blocks = list(range(10))
     sw_blocks = list(range(100, 120))
-    block_ids = (fa_blocks, sw_blocks)
+    block_ids = (array("i", fa_blocks), array("i", sw_blocks))
 
     delay_free, _ = scheduler.request_finished(request, block_ids)
     assert delay_free is True

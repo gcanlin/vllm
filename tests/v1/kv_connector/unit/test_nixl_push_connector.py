@@ -24,6 +24,7 @@ import logging
 import queue
 import threading
 import time
+from array import array
 from collections import defaultdict
 from concurrent.futures import Future
 from typing import Any, Self
@@ -240,7 +241,7 @@ class TestPushScheduler:
         _stub_sw_clipping(sched)
 
         request = _make_request(request_id="req-p-1", is_d_side=False)
-        block_ids = ([20, 21, 22, 23],)
+        block_ids = (array("i", [20, 21, 22, 23]),)
 
         delay, ret_params = sched.request_finished(request, block_ids)
 
@@ -248,6 +249,7 @@ class TestPushScheduler:
         assert ret_params is not None
         assert ret_params["do_remote_prefill"] is True
         assert ret_params["do_remote_decode"] is False
+        assert ret_params["remote_block_ids"] == ([20, 21, 22, 23],)
         assert request.request_id in sched._finished_request_blocks
         assert request.request_id in sched._newly_finished_push_blocks
         assert request.request_id in sched._reqs_need_send  # lease armed

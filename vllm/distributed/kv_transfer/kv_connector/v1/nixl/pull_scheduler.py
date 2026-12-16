@@ -3,6 +3,7 @@
 """Pull-specific scheduler-side logic for the NIXL connector."""
 
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from vllm.distributed.kv_transfer.kv_connector.utils import BlockIds
@@ -187,7 +188,7 @@ class NixlPullConnectorScheduler(NixlBaseConnectorScheduler):
     def request_finished(
         self,
         request: "Request",
-        block_ids: "BlockIds",
+        block_ids: Sequence[Sequence[int]],
     ) -> tuple[bool, dict[str, Any] | None]:
         """Once a request is finished, determine whether request blocks
         should be freed now or will be sent asynchronously and freed later.
@@ -241,6 +242,7 @@ class NixlPullConnectorScheduler(NixlBaseConnectorScheduler):
 
         # TODO: check whether block_ids actually ever be 0. If not we could
         # remove the conditional below
+        block_ids = tuple(list(group) for group in block_ids)
         delay_free_blocks = any(len(group) > 0 for group in block_ids)
         remote_num_tokens = 0
         blocks_expiry_time = None

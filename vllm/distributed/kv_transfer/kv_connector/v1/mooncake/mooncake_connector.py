@@ -1749,7 +1749,7 @@ class MooncakeBaseConnector(KVConnectorBase_V1, SupportsHMA):
         block_ids: Sequence[int],
     ) -> tuple[bool, dict[str, Any] | None]:
         assert self.connector_scheduler is not None
-        return self.connector_scheduler.request_finished(request, (list(block_ids),))
+        return self.connector_scheduler.request_finished(request, (block_ids,))
 
     def request_finished_all_groups(
         self,
@@ -1757,9 +1757,7 @@ class MooncakeBaseConnector(KVConnectorBase_V1, SupportsHMA):
         block_ids: tuple[Sequence[int], ...],
     ) -> tuple[bool, dict[str, Any] | None]:
         assert self.connector_scheduler is not None
-        return self.connector_scheduler.request_finished(
-            request, tuple(list(group) for group in block_ids)
-        )
+        return self.connector_scheduler.request_finished(request, block_ids)
 
     ############################################################
     # Worker Side Methods
@@ -1971,21 +1969,19 @@ class MooncakeConnectorScheduler:
 
     def get_sw_clipped_blocks(
         self,
-        block_ids: tuple[list[int], ...] | list[list[int]],
+        block_ids: Sequence[Sequence[int]],
     ) -> list[list[int]]:
         """Clip per-group block IDs to sliding window size."""
-        if len(block_ids) == 0:
+        if not block_ids:
             return []
-        if len(block_ids) == len(self.kv_cache_config.transfer_group_ids):
-            selected = list(block_ids)
-        else:
-            selected = list(self.kv_cache_config.select_transfer_block_ids(block_ids))
-        if len(selected) == 0 or not self._is_hma_required:
-            return selected
-        return [
-            blocks[-self.blocks_per_sw[i] :] if self.blocks_per_sw[i] > 0 else blocks
-            for i, blocks in enumerate(selected)
-        ]
+        if len(block_ids) != len(self.kv_cache_config.transfer_group_ids):
+            block_ids = self.kv_cache_config.select_transfer_block_ids(block_ids)
+        clipped = []
+        for i, blocks in enumerate(block_ids):
+            if self._is_hma_required and self.blocks_per_sw[i] > 0:
+                blocks = blocks[-self.blocks_per_sw[i] :]
+            clipped.append(blocks if isinstance(blocks, list) else list(blocks))
+        return clipped
 
     def bind_kv_cache_manager(self, kv_cache_manager: "KVCacheManager") -> None:
         self._kv_cache_manager = kv_cache_manager
@@ -2298,7 +2294,7 @@ class MooncakeConnectorScheduler:
     def request_finished(
         self,
         request: "Request",
-        block_ids: tuple[list[int], ...],
+        block_ids: tuple[Sequence[int], ...],
     ) -> tuple[bool, dict[str, Any] | None]:
         """Once a request is finished, determine whether request blocks
         should be freed now or will be sent asynchronously and freed later.
@@ -2361,7 +2357,12 @@ class MooncakeConnectorScheduler:
                 self._pending_layerwise_sends.add(request.request_id)
             self._reqs_need_send[request.request_id] = (
                 request,
-                list(self.kv_cache_config.select_transfer_block_ids(block_ids))
+                [
+                    list(group)
+                    for group in self.kv_cache_config.select_transfer_block_ids(
+                        block_ids
+                    )
+                ]
                 if self._layerwise
                 else self.get_sw_clipped_blocks(block_ids),
             )

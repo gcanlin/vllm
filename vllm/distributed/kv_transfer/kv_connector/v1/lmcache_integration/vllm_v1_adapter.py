@@ -4,7 +4,7 @@
 import array
 import os
 import uuid
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, MutableSequence, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -131,7 +131,7 @@ class RequestTracker:
 
     # The block ids that has been allocated so far
     # NOTE: allocated blocks could be more than the number of tokens
-    allocated_block_ids: list[int]
+    allocated_block_ids: MutableSequence[int]
 
     # The number of tokens that has been saved
     num_saved_tokens: int = 0
@@ -178,8 +178,6 @@ class RequestTracker:
         # list[list[int]]
         # Need to check the type of request.block_ids
 
-        unfolded_block_ids = []
-
         if isinstance(new_request.block_ids, tuple) or (
             new_request.block_ids and not isinstance(new_request.block_ids[0], int)
         ):
@@ -187,9 +185,9 @@ class RequestTracker:
             # (https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/
             # sched/scheduler.py#L943),
             # only one KVCacheGroup is supported in connector for now.
-            unfolded_block_ids = list(new_request.block_ids[0])
+            unfolded_block_ids = new_request.block_ids[0][:]
         else:
-            unfolded_block_ids = list(new_request.block_ids)
+            unfolded_block_ids = new_request.block_ids[:]
 
         # NOTE: Initialized in `update_state_after_alloc`
         disagg_spec = tmp_disagg_tracker.pop(new_request.req_id, None)

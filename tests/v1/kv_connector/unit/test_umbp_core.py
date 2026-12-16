@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import importlib.util
+from array import array
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -1567,7 +1568,7 @@ def test_scheduler_resumed_request_replaces_stale_block_table():
     )
 
     tracker = scheduler._request_trackers["resumed"]
-    assert tracker.block_ids == ([7, 8],)
+    assert tracker.block_ids == (array("i", [7, 8]),)
     assert [plan.block_id for plan in metadata.iter_store_plans()] == [7, 8]
 
 
@@ -1660,7 +1661,7 @@ def test_scheduler_readmission_after_failed_load_uses_new_blocks():
         )
     )
 
-    assert scheduler._request_trackers["readmitted"].block_ids == ([5, 6],)
+    assert scheduler._request_trackers["readmitted"].block_ids == (array("i", [5, 6]),)
     assert [plan.block_id for plan in metadata.iter_store_plans()] == [5, 6]
 
 

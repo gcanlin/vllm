@@ -3,6 +3,7 @@
 import importlib.util
 import socket
 import uuid
+from array import array
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -907,11 +908,11 @@ def test_write_mode_defers_save_until_prompt_complete_with_lookahead():
     scheduler._req_kv_params[req_id] = _spec_kv_params()
 
     # Chunk 1 (tokens 1-4): computed 0 + scheduled 4 < 10 -> buffered.
-    scheduler._reqs_need_save[req_id] = (req, [chunk1_blocks])
+    scheduler._reqs_need_save[req_id] = (req, (array("i", chunk1_blocks),))
     meta1 = _build_meta(scheduler, num_scheduled_tokens={req_id: 4})
     assert req_id not in meta1.reqs_to_save, "chunk 1 must not be saved"
     assert req_id in scheduler._reqs_need_pending_save
-    assert scheduler._reqs_need_pending_save[req_id][1] == [chunk1_blocks]
+    assert scheduler._reqs_need_pending_save[req_id][1] == (array("i", chunk1_blocks),)
 
     # Chunk 2 (tokens 5-8) inflates the buffered count to 11 via lookahead, but
     # token progress 4 + 4 = 8 < 10 keeps the request deferred.
@@ -919,16 +920,16 @@ def test_write_mode_defers_save_until_prompt_complete_with_lookahead():
     meta2 = _build_meta(
         scheduler,
         req_ids=[req_id],
-        new_block_ids=[[chunk2_blocks]],
+        new_block_ids=[(array("i", chunk2_blocks),)],
         num_scheduled_tokens={req_id: 4},
     )
     assert req_id not in meta2.reqs_to_save, (
         "second-to-last chunk saved prematurely despite incomplete prompt"
     )
     assert req_id in scheduler._reqs_need_pending_save
-    assert scheduler._reqs_need_pending_save[req_id][1] == [
-        chunk1_blocks + chunk2_blocks
-    ]
+    assert scheduler._reqs_need_pending_save[req_id][1] == (
+        array("i", chunk1_blocks + chunk2_blocks),
+    )
 
     # Final chunk (tokens 9-10, no new blocks): computed 8 + scheduled 2 >= 10
     # emits the save with the trailing lookahead block clamped off.

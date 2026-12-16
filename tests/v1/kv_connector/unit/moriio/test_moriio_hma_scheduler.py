@@ -12,6 +12,7 @@ wiring.
 import importlib
 import mmap
 import threading
+from array import array
 from collections import defaultdict
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -1677,11 +1678,11 @@ def test_write_producer_queues_grouped_attention_blocks():
 
     sched.update_state_after_alloc(
         request,
-        _FakeBlocks(all_groups=([100, 101],)),
+        _FakeBlocks(all_groups=(array("i", [100, 101]),)),
         num_external_tokens=0,
     )
 
-    assert sched._reqs_need_save["req"][1] == ([100, 101],)
+    assert sched._reqs_need_save["req"][1] == (array("i", [100, 101]),)
     assert sched._req_kv_params["req"] == request.kv_transfer_params
 
 

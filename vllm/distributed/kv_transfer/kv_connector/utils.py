@@ -34,12 +34,12 @@ if TYPE_CHECKING:
     from vllm.distributed.kv_transfer.kv_checksum.checksum import KVChecksumRecord
     from vllm.distributed.kv_transfer.kv_connector.base import KVConnectorBase
     from vllm.sampling_params import SamplingParams
+    from vllm.v1.core.sched.output import SchedulerOutput
 
 logger = init_logger(__name__)
 
 EngineId = str
-# block ids as returned by the hybrid KV cache manager. list[list[int]] are allow
-# mutability and are for connector internal use only.
+# List-based block IDs used by connector transfer metadata.
 BlockIds = tuple[list[int], ...] | list[list[int]]
 
 # kv_transfer_params key under which a prefill instance reports how far the
@@ -423,10 +423,12 @@ def kv_postprocess_blksize_and_layout_on_receive(cache, indices, block_size_rati
 
 
 def yield_req_data(
-    scheduler_output,
-) -> Iterator[tuple[str, tuple[list[int], ...] | None, bool]]:
+    scheduler_output: "SchedulerOutput",
+) -> Iterator[tuple[str, tuple[Sequence[int], ...] | None, bool]]:
     """Yields:
     (req_id, block_id_groups, is_full_table)
+
+    The groups belong to the scheduler output. Treat them as read-only.
 
     `is_full_table` is True when `block_id_groups` is the request's whole
     block table (new and resumed requests, which are both in
@@ -434,18 +436,12 @@ def yield_req_data(
     """
     # new requests
     for req_data in scheduler_output.scheduled_new_reqs:
-        yield req_data.req_id, tuple(list(g) for g in req_data.block_ids), True
+        yield req_data.req_id, req_data.block_ids, True
 
     # cached requests
     cached_reqs = scheduler_output.scheduled_cached_reqs
     for req_id, block_id_groups in zip(cached_reqs.req_ids, cached_reqs.new_block_ids):
-        yield (
-            req_id,
-            None
-            if block_id_groups is None
-            else tuple(list(g) for g in block_id_groups),
-            False,
-        )
+        yield req_id, block_id_groups, False
 
 
 def get_current_attn_backends(

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+from array import array
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from dataclasses import fields as dataclass_fields
@@ -817,7 +818,7 @@ class RequestTracker:
     """Core request state shared by every runtime mode."""
 
     saved_tokens: int = 0
-    block_ids: tuple[list[int], ...] = ()
+    block_ids: tuple[array[int], ...] = ()
     load_spec: LoadSpec | None = None
 
     def reset(self) -> None:
@@ -827,12 +828,13 @@ class RequestTracker:
 
     def update_blocks(self, block_ids: tuple[Sequence[int], ...]) -> None:
         if not self.block_ids:
-            self.block_ids = tuple(list(group) for group in block_ids)
+            self.block_ids = tuple(array("i", group) for group in block_ids)
             return
         if len(self.block_ids) != len(block_ids):
             raise ValueError("KV cache group count changed for a request")
         for current, raw_new in zip(self.block_ids, block_ids, strict=True):
-            new = list(raw_new)
+            # Arrays and lists compare unequal even when their IDs match.
+            new = raw_new if isinstance(raw_new, array) else array("i", raw_new)
             if new[: len(current)] == current:
                 current.extend(new[len(current) :])
             elif not new or current[-len(new) :] == new:
@@ -840,9 +842,9 @@ class RequestTracker:
             else:
                 current.extend(new)
 
-    def replace_blocks(self, block_ids: tuple[list[int], ...]) -> None:
+    def replace_blocks(self, block_ids: tuple[Sequence[int], ...]) -> None:
         """Replace stale pre-preemption tables with resumed full tables."""
-        self.block_ids = tuple(list(group) for group in block_ids)
+        self.block_ids = tuple(array("i", group) for group in block_ids)
         self.saved_tokens = 0
 
     def mark_saved(self, token_count: int, block_size: int) -> int:

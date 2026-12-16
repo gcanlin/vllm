@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import time
+from array import array
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -714,7 +715,7 @@ class UMBPStoreConnectorScheduler:
         tracker = self._tracker_for_request(request.request_id)
         # Core passes the request's whole table on every admission. A request
         # whose load failed is recomputed into newly allocated blocks.
-        tracker.replace_blocks(tuple(list(group) for group in block_groups))
+        tracker.replace_blocks(block_groups)
         if num_external_tokens <= 0:
             self._pending_loads.pop(request.request_id, None)
             self._load_specs.pop(request.request_id, None)
@@ -764,7 +765,7 @@ class UMBPStoreConnectorScheduler:
                 )
                 tracked_request = self._requests.get(request.req_id)
                 selected_block_ids = tuple(
-                    list(request.block_ids[group_id])
+                    request.block_ids[group_id]
                     for group_id in (self.kv_cache_config.prefix_cacheable_group_ids)
                 )
                 store_plans = (
@@ -810,15 +811,6 @@ class UMBPStoreConnectorScheduler:
                     is_prefill = num_computed_tokens < cached_request.num_prompt_tokens
                     if not is_prefill and not self.save_decode_cache:
                         continue
-                    new_block_ids = cached_reqs.new_block_ids[request_index]
-                    if new_block_ids:
-                        selected = tuple(
-                            new_block_ids[group_id]
-                            for group_id in (
-                                self.kv_cache_config.prefix_cacheable_group_ids
-                            )
-                        )
-                        cached_tracker.update_blocks(selected)
                     # The appended table keeps blocks core has since freed, such
                     # as sliding-window blocks out of the window, which a store
                     # would read; core's current table does not.
@@ -827,12 +819,14 @@ class UMBPStoreConnectorScheduler:
                         if block_state is not None
                         else None
                     )
+                    group_ids = self.kv_cache_config.prefix_cacheable_group_ids
                     if current is not None:
                         cached_tracker.block_ids = tuple(
-                            list(current[group_id])
-                            for group_id in (
-                                self.kv_cache_config.prefix_cacheable_group_ids
-                            )
+                            array("i", current[g]) for g in group_ids
+                        )
+                    elif new_block_ids := cached_reqs.new_block_ids[request_index]:
+                        cached_tracker.update_blocks(
+                            tuple(new_block_ids[g] for g in group_ids)
                         )
                     total_tokens = (
                         num_computed_tokens
@@ -1420,7 +1414,7 @@ class UMBPStoreConnectorScheduler:
         request: Any,
         tracker: RequestTracker,
         token_count: int,
-        block_ids_override: tuple[list[int], ...] | None = None,
+        block_ids_override: tuple[Sequence[int], ...] | None = None,
         skip_keys: set[str] | None = None,
     ) -> BlockStoreBatch:
         """Describe full blocks produced by a scheduled prefill."""
@@ -1445,7 +1439,7 @@ class UMBPStoreConnectorScheduler:
         block_groups = (
             block_ids_override
             if block_ids_override is not None
-            else tuple(list(request.block_ids[group_id]) for group_id in group_ids)
+            else tuple(request.block_ids[group_id] for group_id in group_ids)
         )
         candidate_ranges = {
             group_id: range(
@@ -1521,7 +1515,7 @@ class UMBPStoreConnectorScheduler:
         request: Any,
         block_ranges: Mapping[int, Sequence[int]],
         restored_tokens: int,
-        block_groups: tuple[list[int], ...],
+        block_groups: tuple[Sequence[int], ...],
     ) -> dict[int, set[int]]:
         """Query residency before constructing plans for restored blocks."""
         assert self.runtime is not None and self.codec is not None
@@ -1656,7 +1650,7 @@ class UMBPStoreConnectorScheduler:
             tracker,
             min(completed_tokens, save_limit),
             block_ids_override=tuple(
-                list(block_ids[group_id])
+                block_ids[group_id]
                 for group_id in self.kv_cache_config.prefix_cacheable_group_ids
             ),
             skip_keys=reserved_keys,

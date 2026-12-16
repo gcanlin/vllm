@@ -26,6 +26,7 @@ from vllm.distributed.kv_transfer.kv_connector.v1.nixl.base_worker import _Local
 from vllm.distributed.kv_transfer.kv_connector.v1.nixl.worker import (
     NixlConnectorWorker,
 )
+from vllm.v1.core.sched.output import NewRequestData, SchedulerOutput
 from vllm.v1.core.single_type_kv_cache_manager import (
     FullAttentionManager,
     SlidingWindowManager,
@@ -1615,6 +1616,29 @@ def test_has_mamba_init(
     )
     assert scheduler._has_mamba is expected_has_mamba
     assert scheduler._is_hma_required is expected_is_hma
+
+
+@pytest.mark.cpu_test
+def test_host_buffer_save_selects_only_pending_requests():
+    from vllm.v1.core.kv_cache_manager import KVCacheBlocks
+    from vllm.v1.core.kv_cache_utils import KVCacheBlock
+
+    sched = make_nixl_scheduler(heartbeat=True)
+    sched.use_host_buffer = True
+    output = SchedulerOutput.make_empty()
+    local = create_request()
+    remote = create_request(do_remote_decode=True)
+    for req, block_id in ((local, 1), (remote, 2)):
+        blocks = KVCacheBlocks(([KVCacheBlock(block_id)],))
+        sched.update_state_after_alloc(req, blocks, num_external_tokens=0)
+        output.scheduled_new_reqs.append(
+            NewRequestData.from_request(req, blocks.get_block_ids(), [])
+        )
+        output.num_scheduled_tokens[req.request_id] = req.num_prompt_tokens
+
+    meta = sched.build_connector_meta(output)
+    assert set(meta.reqs_to_save) == {remote.request_id}
+    assert meta.reqs_to_save[remote.request_id].local_block_ids == ([2],)
 
 
 @pytest.mark.cpu_test

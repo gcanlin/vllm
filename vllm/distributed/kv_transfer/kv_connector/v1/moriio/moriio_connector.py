@@ -8,7 +8,7 @@ import queue
 import threading
 import time
 from collections import OrderedDict, defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, MutableSequence, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, cast
 
@@ -454,7 +454,7 @@ class MoRIIOConnector(KVConnectorBase_V1, SupportsHMA):
         block_ids: Sequence[int],
     ) -> tuple[bool, dict[str, Any] | None]:
         assert self.connector_scheduler is not None
-        return self.connector_scheduler.request_finished(request, (list(block_ids),))
+        return self.connector_scheduler.request_finished(request, (block_ids,))
 
     def request_finished_all_groups(
         self,
@@ -462,19 +462,18 @@ class MoRIIOConnector(KVConnectorBase_V1, SupportsHMA):
         block_ids: Sequence[Sequence[int]],
     ) -> tuple[bool, dict[str, Any] | None]:
         assert self.connector_scheduler is not None
-        block_id_lists: BlockIds = tuple(list(group) for group in block_ids)
         if (
             self.connector_scheduler._has_mamba
             and self.connector_scheduler.mode == MoRIIOMode.READ
         ):
             attn_block_ids, mamba_block_groups = (
-                self.connector_scheduler.split_block_groups(block_id_lists)
+                self.connector_scheduler.split_block_groups(block_ids)
             )
             delay_free, params = self.connector_scheduler.request_finished(
                 request, attn_block_ids, mamba_block_groups
             )
             return delay_free, params
-        return self.connector_scheduler.request_finished(request, block_id_lists)
+        return self.connector_scheduler.request_finished(request, block_ids)
 
     def update_connector_output(self, connector_output: KVConnectorOutput) -> None:
         assert self.connector_scheduler is not None
@@ -844,7 +843,9 @@ class MoRIIOConnectorScheduler:
         # New requests are added by update_state_after_alloc in
         # the scheduler. Used to make metadata passed to Worker.
         self._reqs_need_recv: dict[ReqId, tuple[Request, BlockIds]] = {}
-        self._reqs_need_save: dict[ReqId, tuple[Request, BlockIds]] = {}
+        self._reqs_need_save: dict[
+            ReqId, tuple[Request, tuple[MutableSequence[int], ...]]
+        ] = {}
         self._failed_read_block_ids_to_zero: set[int] = set()
         self._reqs_need_abort: dict[ReqId, ReqMeta] = {}
         # Snapshot of kv_transfer_params for chunked prefill recovery.
@@ -852,7 +853,9 @@ class MoRIIOConnectorScheduler:
 
         # For chunked prefill, we perform layer-wise access within the final chunk.
         # TODO: Perform transfer at end chunk.
-        self._reqs_need_pending_save: dict[ReqId, tuple[Request, BlockIds]] = {}
+        self._reqs_need_pending_save: dict[
+            ReqId, tuple[Request, tuple[MutableSequence[int], ...]]
+        ] = {}
 
         if self.is_producer:
             set_role(ROLE.PRODUCER)
@@ -884,8 +887,8 @@ class MoRIIOConnectorScheduler:
 
     def get_exchange_clipped_blocks(
         self,
-        block_ids: BlockIds,
-    ) -> BlockIds:
+        block_ids: Sequence[Sequence[int]],
+    ) -> list[list[int]]:
         """Clip the block list based on the layer type.
 
         Behavior:
@@ -899,7 +902,9 @@ class MoRIIOConnectorScheduler:
         if not self._is_hma_required:
             return [list(blocks) for blocks in block_ids]
         return [
-            blocks[-self.blocks_per_sw[i] :] if self.blocks_per_sw[i] > 0 else blocks
+            list(blocks[-self.blocks_per_sw[i] :])
+            if self.blocks_per_sw[i] > 0
+            else list(blocks)
             for i, blocks in enumerate(block_ids)
         ]
 
@@ -1189,10 +1194,7 @@ class MoRIIOConnectorScheduler:
         ):
             self._write_recvs_in_flight.setdefault(request_id, False)
         if params.get("do_remote_decode") and self.mode == MoRIIOMode.WRITE:
-            local_block_ids: BlockIds = tuple(
-                list(group) for group in blocks.get_block_ids()
-            )
-            self._reqs_need_save[request.request_id] = (request, local_block_ids)
+            self._reqs_need_save[request.request_id] = (request, blocks.get_block_ids())
             self._unfinished_write_sends.add(request_id)
             # Snapshot params now so chunked-prefill build_connector_meta
             # can recover them on the final chunk even if the live
@@ -1212,9 +1214,7 @@ class MoRIIOConnectorScheduler:
                                 # destination blocks before this hook runs. Pair
                                 # the attention and recurrent-state suffixes
                                 # independently.
-                                block_ids = tuple(
-                                    list(group) for group in blocks.get_block_ids()
-                                )
+                                block_ids = blocks.get_block_ids()
                                 attn_block_groups, mamba_block_groups = (
                                     self.split_block_groups(block_ids)
                                 )
@@ -1296,9 +1296,7 @@ class MoRIIOConnectorScheduler:
                                 # for attention-only hybrid models while
                                 # accounting for the locally recomputed tail.
                                 local_block_ids = self.get_exchange_clipped_blocks(
-                                    tuple(
-                                        list(group) for group in blocks.get_block_ids()
-                                    )
+                                    blocks.get_block_ids()
                                 )
                                 adjusted_remote_block_ids = []
                                 aligned_local_block_ids: list[list[int]] = []
@@ -1427,11 +1425,8 @@ class MoRIIOConnectorScheduler:
                     block_notify_list: list[int] | list[list[int]]
                     num_skip_blocks = 0
                     if self._has_mamba or self._is_hma_required:
-                        block_notify_list = list(
-                            self._clamp_to_prompt_blocks(
-                                request,
-                                tuple(list(group) for group in blocks.get_block_ids()),
-                            )
+                        block_notify_list = self._clamp_to_prompt_blocks(
+                            request, blocks.get_block_ids()
                         )
                     else:
                         block_notify_list = list(blocks.get_block_ids()[0])
@@ -1480,7 +1475,9 @@ class MoRIIOConnectorScheduler:
 
             params["do_remote_prefill"] = False
 
-    def _clamp_to_prompt_blocks(self, req: "Request", block_ids: BlockIds) -> BlockIds:
+    def _clamp_to_prompt_blocks(
+        self, req: "Request", block_ids: Sequence[Sequence[int]]
+    ) -> list[list[int]]:
         """Drop trailing speculative-lookahead blocks the consumer never
         allocated, keeping each full-attention group's prompt blocks.
 
@@ -1516,18 +1513,16 @@ class MoRIIOConnectorScheduler:
                         list(blocks[: cdiv(req.num_prompt_tokens, block_size)])
                     )
             return clamped_hybrid
-        clamped = list(block_ids)
-        changed = False
+        clamped = []
         for g, group_blocks in enumerate(block_ids):
-            if self.blocks_per_sw[g] != 0:
-                continue
-            num_prompt_blocks = math.ceil(
-                req.num_prompt_tokens / self._group_block_sizes[g]
-            )
-            if len(group_blocks) > num_prompt_blocks:
-                clamped[g] = group_blocks[:num_prompt_blocks]
-                changed = True
-        return clamped if changed else block_ids
+            if self.blocks_per_sw[g] == 0:
+                num_prompt_blocks = math.ceil(
+                    req.num_prompt_tokens / self._group_block_sizes[g]
+                )
+                if len(group_blocks) > num_prompt_blocks:
+                    group_blocks = group_blocks[:num_prompt_blocks]
+            clamped.append(list(group_blocks))
+        return clamped
 
     def _is_final_prefill_chunk(
         self, req: "Request", scheduler_output: SchedulerOutput
@@ -1542,7 +1537,10 @@ class MoRIIOConnectorScheduler:
         return req.num_computed_tokens + num_scheduled >= req.num_prompt_tokens
 
     def _get_write_blocks(
-        self, req: "Request", block_ids: BlockIds, scheduler_output: SchedulerOutput
+        self,
+        req: "Request",
+        block_ids: Sequence[Sequence[int]],
+        scheduler_output: SchedulerOutput,
     ) -> BlockIds:
         if self._has_mamba:
             # Mamba state slots can move without appending a new block.
@@ -1551,7 +1549,7 @@ class MoRIIOConnectorScheduler:
             assert block_state is not None
             current_blocks = block_state.get_block_ids(req.request_id)
             assert current_blocks is not None
-            block_ids = tuple(list(group) for group in current_blocks)
+            block_ids = current_blocks
         return self._clamp_to_prompt_blocks(req, block_ids)
 
     def _compute_stream_writes_read_destinations(
@@ -1618,11 +1616,8 @@ class MoRIIOConnectorScheduler:
                 # still fall through to the final-chunk check below.
                 new_block_ids = scheduler_output.scheduled_cached_reqs.new_block_ids[i]
                 if new_block_ids is not None and not self._has_mamba:
-                    existing_blocks = [
-                        old + list(new)
-                        for old, new in zip(existing_blocks, new_block_ids, strict=True)
-                    ]
-                    self._reqs_need_pending_save[req_id] = (req, existing_blocks)
+                    for old, new in zip(existing_blocks, new_block_ids, strict=True):
+                        old.extend(new)
                 if not self._is_final_prefill_chunk(req, scheduler_output):
                     continue
                 # Live kv_transfer_params may be cleared; prefer the
@@ -1723,7 +1718,7 @@ class MoRIIOConnectorScheduler:
         self.paths.clear()
 
     def split_block_groups(
-        self, block_ids: list[list[int]] | tuple[list[int], ...]
+        self, block_ids: Sequence[Sequence[int]]
     ) -> tuple[list[list[int]], list[list[int]]]:
         """Select transferable attention and Mamba block groups.
 
@@ -1737,10 +1732,10 @@ class MoRIIOConnectorScheduler:
             raise MoRIIOError("Mamba block groups requested for a non-hybrid model")
         # Also window-clips sliding-window attention groups.
         transfer_block_ids = self.get_exchange_clipped_blocks(block_ids)
-        attn = [list(transfer_block_ids[group_id]) for group_id in self._attn_group_ids]
+        attn = [transfer_block_ids[group_id] for group_id in self._attn_group_ids]
         mamba_groups = [
             clip_ssm_state_blocks(
-                list(transfer_block_ids[group_id]),
+                transfer_block_ids[group_id],
                 self._num_ssm_scratch_blocks,
             )
             for group_id in self._mamba_group_ids
@@ -1748,7 +1743,7 @@ class MoRIIOConnectorScheduler:
         return attn, mamba_groups
 
     def _cached_prompt_state_blocks(
-        self, request: "Request", block_ids: BlockIds
+        self, request: "Request", block_ids: Sequence[Sequence[int]]
     ) -> list[int | None]:
         """Per Mamba group, the block cached for the state after the first N-1
         prompt tokens, or None when N-1 does not end a block."""
@@ -1756,7 +1751,7 @@ class MoRIIOConnectorScheduler:
         if num_state_tokens <= 0 or num_state_tokens % self._mamba_block_size:
             return [None] * len(self._mamba_group_ids)
         state_idx = num_state_tokens // self._mamba_block_size - 1
-        transfer_block_ids = self.get_exchange_clipped_blocks(block_ids)
+        transfer_block_ids = self.kv_cache_config.select_transfer_block_ids(block_ids)
         groups = [transfer_block_ids[group_id] for group_id in self._mamba_group_ids]
         return [g[state_idx] if state_idx < len(g) else None for g in groups]
 
@@ -1792,7 +1787,7 @@ class MoRIIOConnectorScheduler:
     def request_finished(
         self,
         request: "Request",
-        block_ids: BlockIds | list[int],
+        block_ids: Sequence[Sequence[int]] | list[int],
         mamba_block_groups: list[list[int]] | None = None,
     ) -> tuple[bool, dict[str, Any] | None]:
         """Once a request is finished, determine whether request blocks
@@ -1919,13 +1914,16 @@ class MoRIIOConnectorScheduler:
                 # mamba slot here would re-trip the KDA guard in _read_blocks.
                 if mamba_block_groups:
                     recv_blocks: BlockIds = [
-                        *[list(group) for group in cast(BlockIds, block_ids)],
+                        *[
+                            list(group)
+                            for group in cast(Sequence[Sequence[int]], block_ids)
+                        ],
                         *[list(group) for group in mamba_block_groups],
                     ]
                 elif block_ids and isinstance(block_ids[0], int):
                     recv_blocks = [list(cast(list[int], block_ids))]
                 else:
-                    grouped_block_ids = cast(BlockIds, block_ids)
+                    grouped_block_ids = cast(Sequence[Sequence[int]], block_ids)
                     recv_blocks = (
                         [list(group) for group in grouped_block_ids]
                         if self._has_mamba
@@ -1944,18 +1942,18 @@ class MoRIIOConnectorScheduler:
         # On producer
         if mamba_block_groups is not None:
             computed_block_ids: BlockIds = [
-                *[list(group) for group in cast(BlockIds, block_ids)],
+                *[list(group) for group in cast(Sequence[Sequence[int]], block_ids)],
                 *[list(group) for group in mamba_block_groups],
             ]
         elif self._has_mamba and self.mode == MoRIIOMode.WRITE:
             computed_block_ids = self._clamp_to_prompt_blocks(
-                request, cast(BlockIds, block_ids)
+                request, cast(Sequence[Sequence[int]], block_ids)
             )
         elif self._has_mamba:
             raise MoRIIOError("Hybrid request completion requires all KV cache groups")
         else:
             computed_block_ids = self.get_exchange_clipped_blocks(
-                cast(BlockIds, block_ids)
+                cast(Sequence[Sequence[int]], block_ids)
             )
         delay_free_blocks = any(len(group) > 0 for group in computed_block_ids)
 

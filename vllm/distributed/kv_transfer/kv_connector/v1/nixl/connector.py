@@ -261,7 +261,7 @@ class NixlBaseConnector(KVConnectorBase_V1, SupportsHMA):
         block_ids: Sequence[int],
     ) -> tuple[bool, dict[str, Any] | None]:
         assert self.connector_scheduler is not None
-        return self.connector_scheduler.request_finished(request, (list(block_ids),))
+        return self.connector_scheduler.request_finished(request, (block_ids,))
 
     def request_finished_all_groups(
         self,
@@ -269,9 +269,7 @@ class NixlBaseConnector(KVConnectorBase_V1, SupportsHMA):
         block_ids: tuple[Sequence[int], ...],
     ) -> tuple[bool, dict[str, Any] | None]:
         assert self.connector_scheduler is not None
-        return self.connector_scheduler.request_finished(
-            request, tuple(list(group) for group in block_ids)
-        )
+        return self.connector_scheduler.request_finished(request, block_ids)
 
     def set_xfer_handshake_metadata_pp_aware(
         self, metadata: dict[tuple[int, int], KVConnectorHandshakeMetadata]

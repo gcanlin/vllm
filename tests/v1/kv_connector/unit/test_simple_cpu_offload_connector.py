@@ -4,11 +4,17 @@
 
 from __future__ import annotations
 
+from array import array
+
 import pytest
 
 from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 from tests.v1.kv_connector.unit.test_multi_connector import _lookahead_connector_config
-from tests.v1.kv_connector.unit.utils import as_single_stage, create_vllm_config
+from tests.v1.kv_connector.unit.utils import (
+    as_single_stage,
+    create_request,
+    create_vllm_config,
+)
 from tests.v1.simple_kv_offload.test_scheduler import (
     _BYTES_PER_BLOCK,
     BLOCK_SIZE,
@@ -22,6 +28,7 @@ from vllm.config import KVTransferConfig
 from vllm.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
 from vllm.distributed.kv_transfer.kv_connector.utils import (
     kv_connector_may_load_foreign_kv,
+    yield_req_data,
 )
 from vllm.distributed.kv_transfer.kv_connector.v1.base import KVConnectorRole
 from vllm.distributed.kv_transfer.kv_connector.v1.multi_connector import MultiConnector
@@ -29,12 +36,31 @@ from vllm.distributed.kv_transfer.kv_connector.v1.simple_cpu_offload_connector i
     SimpleCPUOffloadConnector,
 )
 from vllm.v1.core.kv_cache_coordinator import HybridKVCacheCoordinator
+from vllm.v1.core.sched.output import NewRequestData, SchedulerOutput
 from vllm.v1.core.single_type_kv_cache_manager import CircularBufferManager
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheConfig,
     KVCacheTensor,
 )
+
+
+def test_yield_req_data_preserves_packed_tables_and_deltas():
+    output = SchedulerOutput.make_empty()
+    req = create_request()
+    table = (array("i", [1, 2]), array("i", [3]))
+    delta = (array("i", [4]), array("i"))
+    output.scheduled_new_reqs.append(NewRequestData.from_request(req, table, []))
+    cached = output.scheduled_cached_reqs
+    cached.req_ids = ["running", "unchanged"]
+    cached.new_block_ids = [delta, None]
+
+    new, running, unchanged = yield_req_data(output)
+    assert new == (req.request_id, table, True)
+    assert running == ("running", delta, False)
+    assert unchanged == ("unchanged", None, False)
+    assert new[1] is table
+    assert running[1] is delta
 
 
 def _make_kv_cache_config(num_blocks: int = 16) -> KVCacheConfig:

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import array
 import threading
+from collections.abc import MutableSequence, Sequence
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -51,7 +52,7 @@ class RequestSchedulingState:
 
     # Token and block tracking
     token_ids: list[int] = field(default_factory=list)
-    allocated_block_ids: list[int] = field(default_factory=list)
+    allocated_block_ids: MutableSequence[int] = field(default_factory=list)
     num_saved_blocks: int = 0
 
     # Load operation info
@@ -77,15 +78,12 @@ class RequestSchedulingState:
             normalized_block_ids = self._normalize_block_ids(new_block_ids)
             self.allocated_block_ids.extend(normalized_block_ids)
 
-    def _normalize_block_ids(self, block_ids) -> list[int]:
-        """Normalize block_ids to list format."""
-        if not block_ids:
-            return []
+    def _normalize_block_ids(self, block_ids) -> Sequence[int]:
         if isinstance(block_ids, tuple):
-            return list(block_ids[0]) if block_ids else []
+            return block_ids[0] if block_ids else ()
         if isinstance(block_ids, (list, array.array)):
-            return list(block_ids)
-        return []
+            return block_ids
+        return ()
 
 
 @dataclass
@@ -94,7 +92,7 @@ class HF3FSRequestMetadata:
 
     request_id: str
     token_ids: list[int]
-    block_ids: list[int]
+    block_ids: Sequence[int]
     load_block_op: LoadBlockInfo | None = None
     save_block_op: SaveBlockInfo | None = None
 

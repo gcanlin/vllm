@@ -5,6 +5,7 @@
 import ipaddress
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -595,7 +596,7 @@ class NixlBaseConnectorScheduler:
 
             assert req.kv_transfer_params is not None
             clipped_block_id_groups = self.get_exchange_clipped_blocks(
-                new_block_id_groups, clip_ssm=False
+                tuple(list(group) for group in new_block_id_groups), clip_ssm=False
             )
             meta.add_new_req_to_save(
                 request_id=req_id,
@@ -700,6 +701,6 @@ class NixlBaseConnectorScheduler:
     def request_finished(
         self,
         request: "Request",
-        block_ids: BlockIds,
+        block_ids: Sequence[Sequence[int]],
     ) -> tuple[bool, dict[str, Any] | None]:
         raise NotImplementedError
